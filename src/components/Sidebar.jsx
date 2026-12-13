@@ -4,11 +4,11 @@ import { useAuth } from '../contexts/AuthContext'
 import logoImage from '../../Assets/images/Picture1.png'
 import { useSidebar } from '../contexts/SidebarContext'
 
-export default function Sidebar({ onStateChange, onToggle }) {
+export default function Sidebar({ onStateChange }) {
   const { sidebarClosed: isClosed, setSidebarClosed, isMobile, setIsMobile } = useSidebar()
   const location = useLocation()
   const navigate = useNavigate()
-  const { logout } = useAuth()
+  const { logout, isAdmin } = useAuth()
 
   useEffect(() => {
     if (onStateChange) {
@@ -42,12 +42,12 @@ export default function Sidebar({ onStateChange, onToggle }) {
   const menuItems = [
     { path: '/home', icon: 'monitoring', label: 'Dashboard' },
     { path: '/overview', icon: 'overview', label: 'Overview' },
-    // { path: '/analytics', icon: 'monitoring', label: 'Dashboard' },
+    { path: '/analytics', icon: 'insights', label: 'Analytics' },
   ]
 
   const accountItems = [
     { path: '/profile', icon: 'account_circle', label: 'Profile' },
-    { path: '/settings', icon: 'settings', label: 'Settings' },
+    ...(isAdmin ? [{ path: '/settings', icon: 'settings', label: 'Settings' }] : []),
   ]
 
   return (

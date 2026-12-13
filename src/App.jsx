@@ -1,12 +1,11 @@
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider, useAuth } from './contexts/AuthContext'
 import { SidebarProvider } from './contexts/SidebarContext'
-import {FilterProvider} from './contexts/FilterContext'
+import { InsightsProvider } from './contexts/InsightsContext'
 import LoadingIndicator from './components/LoadingIndicator'
 import Login from './pages/auth/Login'
 import Signup from './pages/auth/Signup'
 import ForgotPassword from './pages/auth/ForgotPassword'
-import ResetPassword from './pages/auth/ResetPassword'
 import DashboardLayout from './layouts/DashboardLayout'
 import Home from './pages/dashboard/Home'
 import Overview from './pages/dashboard/Overview'
@@ -15,7 +14,7 @@ import Profile from './pages/dashboard/Profile'
 import Settings from './pages/dashboard/Settings'
 
 function PrivateRoute({ children }) {
-  const { isAuthenticated, loading } = useAuth(); // Add loading state
+  const { isAuthenticated, loading } = useAuth()
 
   if (loading) {
     // Show a loading indicator while authentication state is being determined
@@ -26,7 +25,7 @@ function PrivateRoute({ children }) {
 }
 
 function PublicRoute({ children }) {
-  const { isAuthenticated, loading } = useAuth(); // Add loading state
+  const { isAuthenticated, loading } = useAuth()
 
   if (loading) {
     // Show a loading indicator while authentication state is being determined
@@ -47,7 +46,7 @@ function AppRoutes() {
       <Route path="/login" element={<PublicRoute><Login /></PublicRoute>} />
       <Route path="/signup" element={<PublicRoute><Signup /></PublicRoute>} />
       <Route path="/forgot-password" element={<PublicRoute><ForgotPassword /></PublicRoute>} />
-      <Route path="/reset-password" element={<PublicRoute><ResetPassword /></PublicRoute>} />
+      <Route path="/reset-password" element={<Navigate to="/forgot-password" replace />} />
       
       <Route path="/" element={<PrivateRoute><SidebarProvider><DashboardLayout /></SidebarProvider></PrivateRoute>}>
         <Route index element={<Navigate to="/home" replace />} />
@@ -65,9 +64,9 @@ function App() {
   return (
     <Router>
       <AuthProvider>
-        <FilterProvider>
+        <InsightsProvider>
           <AppRoutes />
-        </FilterProvider>
+        </InsightsProvider>
       </AuthProvider>
     </Router>
   )

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+
 import { useSidebar } from '../../contexts/SidebarContext'
 
 export default function Profile() {

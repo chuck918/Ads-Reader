@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+
 import { Outlet } from 'react-router-dom'
 import Sidebar from '../components/Sidebar'
 import { useSidebar } from '../contexts/SidebarContext'
@@ -8,7 +8,7 @@ export default function DashboardLayout() {
 
   return (
     <div className="flex">
-      <Sidebar onStateChange={(closed, mobile) => { setSidebarClosed(closed); setIsMobile(mobile) }} onToggle={toggleSidebar} />
+      <Sidebar onStateChange={(closed, mobile) => { setSidebarClosed(closed); setIsMobile(mobile) }}/>
       
       {/* Mobile topbar with toggle button */}
       {isMobile && (

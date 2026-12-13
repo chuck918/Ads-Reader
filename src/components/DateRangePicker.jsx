@@ -1,16 +1,26 @@
 import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
+import { parseDateKey } from '../utils/insights'
 
-export default function DateRangePicker({ onDateRangeChange }) {
+// value: { since, until } as 'YYYY-MM-DD', shown as the current selection.
+export default function DateRangePicker({ value, onDateRangeChange }) {
   const [isOpen, setIsOpen] = useState(false)
-  const [startDate, setStartDate] = useState(null)
-  const [endDate, setEndDate] = useState(null)
-  const [leftDate, setLeftDate] = useState(new Date())
-  const [rightDate, setRightDate] = useState(() => {
-    const date = new Date()
-    date.setMonth(date.getMonth() + 1)
-    return date
+  const [startDate, setStartDate] = useState(() => (value?.since ? parseDateKey(value.since) : null))
+  const [endDate, setEndDate] = useState(() => (value?.until ? parseDateKey(value.until) : null))
+  // Left calendar shows the month before the range ends, since the data is historical.
+  const [leftDate, setLeftDate] = useState(() => {
+    const end = value?.until ? parseDateKey(value.until) : new Date()
+    return new Date(end.getFullYear(), end.getMonth() - 1, 1)
   })
+  const [rightDate, setRightDate] = useState(() => new Date(leftDate.getFullYear(), leftDate.getMonth() + 1, 1))
+
+  // While closed, always show the applied range: this follows changes made on other
+  // pages and discards a selection that was closed without pressing Apply.
+  useEffect(() => {
+    if (isOpen || !value?.since || !value?.until) return
+    setStartDate(parseDateKey(value.since))
+    setEndDate(parseDateKey(value.until))
+  }, [isOpen, value?.since, value?.until])
   const pickerRef = useRef(null)
   const [popupPos, setPopupPos] = useState(null)
   const popupRef = useRef(null)
@@ -93,24 +103,19 @@ export default function DateRangePicker({ onDateRangeChange }) {
     }
   }
 
-const handleApply = () => {
-  if (startDate && endDate && onDateRangeChange) {
-    const start = startDate <= endDate ? startDate : endDate;
-    const end = startDate <= endDate ? endDate : startDate;
-
-    // Format the dates as "YYYY-MM-DD"
-    const formattedStart = formatDate(start);
-    const formattedEnd = formatDate(end);
-
-    onDateRangeChange({ since: formattedStart, until: formattedEnd });
+  const handleApply = () => {
+    if (startDate && endDate && onDateRangeChange) {
+      const start = startDate <= endDate ? startDate : endDate
+      const end = startDate <= endDate ? endDate : startDate
+      onDateRangeChange({ since: formatDate(start), until: formatDate(end) })
+    }
+    setIsOpen(false)
   }
-  setIsOpen(false);
-};
 
-const handleCancel = () => {
+  const handleCancel = () => {
     setStartDate(null)
     setEndDate(null)
-}
+  }
   
   
   const navigateMonth = (direction) => {
@@ -199,8 +204,8 @@ const handleCancel = () => {
             const isEnd = endDate && formatDate(endDate) === dateStr
             
             
-            const startMidnight = startDate ? new Date(startDate.setHours(0,0,0,0)).getTime() : null
-            const endMidnight = endDate ? new Date(endDate.setHours(0,0,0,0)).getTime() : null
+            const startMidnight = startDate ? new Date(startDate).setHours(0, 0, 0, 0) : null
+            const endMidnight = endDate ? new Date(endDate).setHours(0, 0, 0, 0) : null
             const dateMidnight = date.getTime()
             
            

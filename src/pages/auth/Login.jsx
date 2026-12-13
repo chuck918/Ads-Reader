@@ -21,25 +21,17 @@ export default function Login() {
     }
 
     setIsLoading(true)
+    setIsError(false)
     setMessage('Signing in, please wait...')
 
-    try {
-      // Note: API expects password_hash field name, but value is the plain password
-      const result = await login(email, password)
-      if (result.success) {
-        setMessage('Signed in successfully')
-        setIsError(false)
-        navigate('/home')
-      } else {
-        setMessage(result.message || 'Sign-in failed')
-        setIsError(true)
-      }
-    } catch (err) {
-      console.error('Sign-in error:', err)
-      setMessage('An unexpected error occurred. Please try again.')
+    // login() never throws; it reports failures in its result.
+    const result = await login(email, password)
+    setIsLoading(false)
+    if (result.success) {
+      navigate('/home')
+    } else {
+      setMessage(result.message || 'Sign-in failed')
       setIsError(true)
-    } finally {
-      setIsLoading(false)
     }
   }
 
@@ -133,9 +125,9 @@ export default function Login() {
             </Link>
           </p>
           <p className="text-center mt-2 text-gray-800 text-sm">
-            Don't have an account?{' '}
+            Need an account?{' '}
             <Link to="/signup" className="text-blue-600 no-underline font-medium hover:underline">
-              Sign up
+              Request access
             </Link>
           </p>
         </form>

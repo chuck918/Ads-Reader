@@ -1,47 +1,48 @@
 import api from './api'
+import {
+  aggregateByDate,
+  buildTotals,
+  findMetricSeries,
+  findTotals,
+  INSTAGRAM_METRICS,
+  METRICS,
+} from '../utils/insights'
 
-export async function fetchPage(pageId) {
-  try {
-    const response = await api.get(`/api/pages/${pageId}`)
-    return response.data
-  } catch (error) {
-    console.error("Error fetching page data:", error)
-    throw error
-  }
+// [{ id, name, hasInstagram }]. hasInstagram is null when the backend doesn't say.
+export async function getPages() {
+  const { data } = await api.get('/api/pages')
+  return (Array.isArray(data) ? data : []).map((page) => ({
+    id: page.id,
+    name: page.page_name ?? page.facebook_username ?? page.name ?? `Page ${page.id}`,
+    hasInstagram: 'instagram_id' in page ? page.instagram_id != null : null,
+  }))
 }
 
-
-export async function  get_pages() {
-  try {
-    const response = await api.get('/api/pages')
-    const pages = response.data
-  
-    const mappedPages = pages.map((page) => ({
-      id: page.id,
-      name: page.page_name
-    }));
-    
-    return mappedPages
-  } catch (error) {
-    console.error('Error fetching pages:', error)
-    throw error
-  }
+const PLATFORMS = {
+  facebook: {
+    path: (id) => `/api/pages/${encodeURIComponent(id)}/facebook/insights`,
+    params: {},
+    metrics: METRICS,
+  },
+  instagram: {
+    path: (id) => `/api/pages/${encodeURIComponent(id)}/instagram/insights`,
+    params: { metrics: Object.values(INSTAGRAM_METRICS).join(','), period: 'day' },
+    metrics: INSTAGRAM_METRICS,
+  },
 }
 
-export async function get_page_insights(pageId, since, until) {
-  try { 
-    const response = await api.get(`/api/pages/${pageId}/insights?since=${since}&until=${until}`)
+// Returns { totals, rows, available }: totals and daily rows use the dashboard's
+// field names; `available` lists the fields this platform reports.
+export async function getPageInsights(pageId, platform, since, until) {
+  const config = PLATFORMS[platform] ?? PLATFORMS.facebook
+  const { data } = await api.get(config.path(pageId), {
+    params: { ...config.params, since, until },
+  })
 
-    const mappedInsights = response.data.data.map((insight) => ({
-      name : insight.metric_name,
-      value : insight .total_value.toLocaleString(),
-    }))
-
-    const rawData = response.data.raw_data.data
-    return [mappedInsights, rawData]
-
-  } catch (error) { 
-      console.error("Error fetching insights: ", error)
-      throw error
+  const rows = aggregateByDate(findMetricSeries(data), config.metrics)
+  return {
+    rows,
+    totals: buildTotals(findTotals(data), rows, config.metrics),
+    available: Object.keys(config.metrics),
   }
 }
