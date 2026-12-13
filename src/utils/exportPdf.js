@@ -10,7 +10,8 @@ export async function exportElementToPdf(element, fileName) {
     scale: 2,
     useCORS: true,
     logging: false,
-    backgroundColor: '#ffffff',
+    // The page's own background, so light text stays readable in dark mode.
+    backgroundColor: pageBackground(),
   })
 
   const pdf = new jsPDF('p', 'mm', 'a4')
@@ -32,4 +33,10 @@ export async function exportElementToPdf(element, fileName) {
   }
 
   pdf.save(fileName.endsWith('.pdf') ? fileName : `${fileName}.pdf`)
+}
+
+function pageBackground() {
+  // --canvas holds an RGB triplet such as "247 246 242" (see index.css).
+  const triplet = getComputedStyle(document.documentElement).getPropertyValue('--canvas').trim()
+  return triplet ? `rgb(${triplet.split(/\s+/).join(', ')})` : '#ffffff'
 }

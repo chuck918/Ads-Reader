@@ -1,22 +1,5 @@
-// Turns the backend's insights payload into per-day rows and totals.
-
-// Dashboard field -> Meta metric name returned by the backend, per platform.
-export const METRICS = {
-  reach: 'page_impressions_unique',
-  engagement: 'page_post_engagements',
-  views: 'page_media_view',
-  spend: 'total_spend',
-}
-
-// The backend notes that only daily `reach` currently works for Instagram.
-export const INSTAGRAM_METRICS = {
-  reach: 'reach',
-}
-
-export const FIELDS = Object.keys(METRICS)
-
-const fieldByMetric = (metrics) =>
-  Object.fromEntries(Object.entries(metrics).map(([field, metric]) => [metric, field]))
+// Date helpers and calculations on the backend's daily metric rows.
+// A row is { date: 'YYYY-MM-DD', spend, impressions, clicks, conversions, conversion_value, ... }.
 
 export function toNumber(value) {
   const n = typeof value === 'number' ? value : Number(value)
@@ -37,81 +20,96 @@ export function parseDateKey(key) {
   return new Date(y, m - 1, d)
 }
 
+// The last `days` days up to yesterday: today's numbers are still incomplete.
 export function defaultDateRange(days = 30, today = new Date()) {
-  const start = new Date(today)
-  start.setDate(start.getDate() - days)
-  return { since: toDateKey(start), until: toDateKey(today) }
+  const end = new Date(today)
+  end.setDate(end.getDate() - 1)
+  const start = new Date(end)
+  start.setDate(start.getDate() - (days - 1))
+  return { since: toDateKey(start), until: toDateKey(end) }
 }
 
-const emptyRow = (date) => ({ date, reach: 0, engagement: 0, views: 0, spend: 0 })
+// Quick ranges for the date picker. Rolling ranges end yesterday: today's numbers are incomplete.
+export const DATE_PRESETS = [
+  { id: 'last_7', label: 'Last 7 days' },
+  { id: 'last_14', label: 'Last 14 days' },
+  { id: 'last_30', label: 'Last 30 days' },
+  { id: 'last_90', label: 'Last 90 days' },
+  { id: 'this_month', label: 'This month' },
+  { id: 'last_month', label: 'Last month' },
+  { id: 'last_3_months', label: 'Last 3 months' },
+  { id: 'this_year', label: 'Year to date' },
+]
 
-// rawData is Meta's insights `data` array: [{ name, values: [{ value, end_time }] }].
-// Returns one row per day, oldest first.
-export function aggregateByDate(rawData, metrics = METRICS) {
-  const lookup = fieldByMetric(metrics)
-  const byDate = new Map()
-  for (const metric of Array.isArray(rawData) ? rawData : []) {
-    const field = lookup[metric?.name]
-    if (!field || !Array.isArray(metric.values)) continue
-    for (const point of metric.values) {
-      const date = toDateKey(point?.end_time)
-      if (!date) continue
-      const row = byDate.get(date) ?? emptyRow(date)
-      row[field] += toNumber(point.value)
-      byDate.set(date, row)
-    }
+export function presetRange(id, today = new Date()) {
+  const y = today.getFullYear()
+  const m = today.getMonth()
+  const yesterday = new Date(y, m, today.getDate() - 1)
+  const range = (start, end) => {
+    const since = toDateKey(start)
+    const until = toDateKey(end)
+    // On the 1st, "this month" has no finished days yet; show today alone.
+    return since > until ? { since, until: since } : { since, until }
   }
-  return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date))
-}
-
-export const sumField = (rows, field) => rows.reduce((total, row) => total + row[field], 0)
-
-// Prefer the backend's totals; fall back to summing the daily rows.
-// Fields the platform doesn't report stay 0.
-export function buildTotals(apiTotals, rows, metrics = METRICS) {
-  const totals = Object.fromEntries(FIELDS.map((field) => [field, 0]))
-  for (const [field, metric] of Object.entries(metrics)) {
-    totals[field] = metric in (apiTotals ?? {}) ? toNumber(apiTotals[metric]) : sumField(rows, field)
+  switch (id) {
+    case 'last_7':
+      return defaultDateRange(7, today)
+    case 'last_14':
+      return defaultDateRange(14, today)
+    case 'last_90':
+      return defaultDateRange(90, today)
+    case 'this_month':
+      return range(new Date(y, m, 1), yesterday)
+    case 'last_month':
+      return range(new Date(y, m - 1, 1), new Date(y, m, 0))
+    case 'last_3_months':
+      return range(new Date(y, m - 3, 1), new Date(y, m, 0))
+    case 'this_year':
+      return range(new Date(y, 0, 1), yesterday)
+    default:
+      return defaultDateRange(30, today)
   }
-  return totals
 }
 
-// Finds the Meta-style metric list ([{ name, values: [...] }]) wherever the backend put it.
-export function findMetricSeries(payload) {
-  const candidates = [payload?.raw_data?.data, payload?.raw_data, payload?.data?.data, payload?.data, payload]
-  return candidates.find((c) => Array.isArray(c) && c.some((m) => Array.isArray(m?.values))) ?? []
+// 'YYYY-MM' of the month before `today`: the month reports are usually made for.
+export function previousMonthKey(today = new Date()) {
+  const d = new Date(today.getFullYear(), today.getMonth() - 1, 1)
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`
 }
 
-// Reads backend totals shaped [{ metric_name, total_value }] into { [metric_name]: number }.
-export function findTotals(payload) {
-  const totals = {}
-  for (const item of Array.isArray(payload?.data) ? payload.data : []) {
-    if (item?.metric_name != null && 'total_value' in item) totals[item.metric_name] = toNumber(item.total_value)
+// Fills days without data with zeros, so charts show gaps as zero instead of skipping them.
+export function fillDays(rows, since, until, fields) {
+  const byDate = new Map(rows.map((row) => [row.date, row]))
+  const out = []
+  for (let d = parseDateKey(since); toDateKey(d) <= until; d.setDate(d.getDate() + 1)) {
+    const key = toDateKey(d)
+    out.push(byDate.get(key) ?? { date: key, ...Object.fromEntries(fields.map((f) => [f, 0])) })
   }
-  return totals
+  return out
 }
 
-export const engagementRate = (engagement, reach) => (reach > 0 ? (engagement / reach) * 100 : 0)
+export const sumField = (rows, field) => rows.reduce((total, row) => total + toNumber(row[field]), 0)
+
+// a / b * scale, or null when b is 0.
+export const ratio = (a, b, scale = 1) => (b ? (a / b) * scale : null)
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
-// Average reach and engagement per weekday, Monday first.
-export function weekdayAverages(rows) {
-  const buckets = WEEKDAYS.map((day) => ({ day, reach: 0, engagement: 0, count: 0 }))
+// Average of each field per weekday, Monday first.
+export function weekdayAverages(rows, fields) {
+  const buckets = WEEKDAYS.map((day) => ({ day, count: 0, sums: Object.fromEntries(fields.map((f) => [f, 0])) }))
   for (const row of rows) {
     const bucket = buckets[parseDateKey(row.date).getDay()]
-    bucket.reach += row.reach
-    bucket.engagement += row.engagement
     bucket.count += 1
+    for (const field of fields) bucket.sums[field] += toNumber(row[field])
   }
   const ordered = [...buckets.slice(1), buckets[0]]
-  return ordered.map(({ day, reach, engagement, count }) => ({
+  return ordered.map(({ day, count, sums }) => ({
     day,
-    reach: count ? reach / count : 0,
-    engagement: count ? engagement / count : 0,
+    ...Object.fromEntries(fields.map((f) => [f, count ? sums[f] / count : 0])),
   }))
 }
 
 export function topDays(rows, field, limit = 5) {
-  return [...rows].sort((a, b) => b[field] - a[field]).slice(0, limit)
+  return [...rows].sort((a, b) => toNumber(b[field]) - toNumber(a[field])).slice(0, limit)
 }

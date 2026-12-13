@@ -1,81 +1,97 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { useAuth } from './AuthContext'
-import { getPageInsights, getPages } from '../services/pages'
+import { getClientMetrics, listClients } from '../services/clients'
 import { defaultDateRange } from '../utils/insights'
 import { errorMessage } from '../utils/format'
 
-// Instagram shows reach only; the backend reports no other Instagram metrics yet.
-// eslint-disable-next-line react-refresh/only-export-components
-export const PLATFORM_OPTIONS = [
-  { value: 'facebook', label: 'Facebook' },
-  { value: 'instagram', label: 'Instagram' },
-]
+const ALL_PLATFORMS = 'all'
+const CLIENT_KEY = 'selected_client'
+
+function loadClientId() {
+  try {
+    const value = Number(localStorage.getItem(CLIENT_KEY))
+    return Number.isInteger(value) && value > 0 ? value : null
+  } catch {
+    return null
+  }
+}
+
+function saveClientId(clientId) {
+  try {
+    if (clientId) localStorage.setItem(CLIENT_KEY, String(clientId))
+    else localStorage.removeItem(CLIENT_KEY)
+  } catch {
+    // Storage unavailable; the choice only lasts for this session.
+  }
+}
 
 const InsightsContext = createContext(null)
 
-// Holds the dashboard filters and the insights fetched for them. It sits above
-// the routes, so Home, Overview and Analytics share one fetch.
+// Holds the dashboard filters (client, platform, dates) and the metrics fetched for
+// them. It sits above the routes, so Dashboard, Overview and Analytics share one fetch.
 export function InsightsProvider({ children }) {
   const { isAuthenticated } = useAuth()
 
-  const [pages, setPages] = useState([])
-  const [pagesLoading, setPagesLoading] = useState(false)
-  const [pagesError, setPagesError] = useState(null)
+  const [clients, setClients] = useState([])
+  const [clientsLoading, setClientsLoading] = useState(false)
+  const [clientsError, setClientsError] = useState(null)
+  const [clientsKey, setClientsKey] = useState(0)
 
-  const [selectedPageId, setSelectedPageId] = useState(null)
-  const [platform, setPlatform] = useState(PLATFORM_OPTIONS[0].value)
+  const [selectedClientId, setSelectedClientIdState] = useState(loadClientId)
+  const [platform, setPlatform] = useState(ALL_PLATFORMS)
   const [dateRange, setDateRange] = useState(() => defaultDateRange())
 
-  const [insights, setInsights] = useState(null) // { totals, rows, available }
+  const [insights, setInsights] = useState(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
   const [reloadKey, setReloadKey] = useState(0)
 
-  // Load the page list after sign-in; clear everything on sign-out.
+  const setSelectedClientId = useCallback((clientId) => {
+    setSelectedClientIdState(clientId)
+    setPlatform(ALL_PLATFORMS)
+    saveClientId(clientId)
+  }, [])
+
+  // Load the client list after sign-in; clear everything on sign-out.
   useEffect(() => {
     if (!isAuthenticated) {
-      setPages([])
-      setPagesError(null)
-      setSelectedPageId(null)
+      setClients([])
+      setClientsError(null)
       setInsights(null)
       setError(null)
       return
     }
 
     let cancelled = false
-    setPagesLoading(true)
-    setPagesError(null)
-    getPages()
-      .then((result) => !cancelled && setPages(result))
-      .catch((err) => !cancelled && setPagesError(errorMessage(err, 'Could not load your pages')))
-      .finally(() => !cancelled && setPagesLoading(false))
+    setClientsLoading(true)
+    setClientsError(null)
+    listClients()
+      .then((result) => {
+        if (cancelled) return
+        setClients(result)
+        // Keep the saved choice if it is still visible; pick the only client automatically.
+        setSelectedClientIdState((current) => {
+          if (result.some((c) => c.id === current)) return current
+          return result.length === 1 ? result[0].id : null
+        })
+      })
+      .catch((err) => !cancelled && setClientsError(errorMessage(err, 'Could not load your clients')))
+      .finally(() => !cancelled && setClientsLoading(false))
 
     return () => {
       cancelled = true
     }
-  }, [isAuthenticated])
+  }, [isAuthenticated, clientsKey])
 
-  const selectedPage = useMemo(
-    () => pages.find((page) => page.id === selectedPageId) ?? null,
-    [pages, selectedPageId],
+  const selectedClient = useMemo(
+    () => clients.find((client) => client.id === selectedClientId) ?? null,
+    [clients, selectedClientId],
   )
+  const activeClientId = selectedClient?.id ?? null
 
-  // Instagram is offered only for pages linked to an Instagram account (or when the backend doesn't say).
-  const instagramAvailable = selectedPage?.hasInstagram !== false
-  const activePlatform = platform === 'instagram' && !instagramAvailable ? 'facebook' : platform
-  const platformOptions = useMemo(
-    () =>
-      PLATFORM_OPTIONS.map((option) =>
-        option.value === 'instagram' && !instagramAvailable
-          ? { ...option, label: 'Instagram (no linked account)', disabled: true }
-          : option,
-      ),
-    [instagramAvailable],
-  )
-
-  // Fetch insights whenever the page, platform or date range changes.
+  // Fetch metrics whenever the client, platform or date range changes.
   useEffect(() => {
-    if (!selectedPageId) {
+    if (!activeClientId) {
       setInsights(null)
       setError(null)
       return
@@ -84,41 +100,74 @@ export function InsightsProvider({ children }) {
     let cancelled = false
     setLoading(true)
     setError(null)
-    getPageInsights(selectedPageId, activePlatform, dateRange.since, dateRange.until)
+    getClientMetrics(activeClientId, {
+      since: dateRange.since,
+      until: dateRange.until,
+      platform: platform === ALL_PLATFORMS ? null : platform,
+    })
       .then((result) => !cancelled && setInsights(result))
       .catch((err) => {
         if (cancelled) return
         setInsights(null)
-        setError(errorMessage(err, 'Could not load insights'))
+        setError(errorMessage(err, 'Could not load the numbers'))
       })
       .finally(() => !cancelled && setLoading(false))
 
     return () => {
       cancelled = true
     }
-  }, [selectedPageId, activePlatform, dateRange.since, dateRange.until, reloadKey])
+  }, [activeClientId, platform, dateRange.since, dateRange.until, reloadKey])
+
+  // Only the platforms this client has ad accounts on.
+  const connected = insights?.connected_platforms
+  const platformOptions = useMemo(
+    () => [
+      { value: ALL_PLATFORMS, label: 'All platforms' },
+      ...(connected ?? []).map((p) => ({ value: p.platform, label: p.label })),
+    ],
+    [connected],
+  )
 
   const reload = useCallback(() => setReloadKey((key) => key + 1), [])
+  const reloadClients = useCallback(() => setClientsKey((key) => key + 1), [])
 
   const value = useMemo(
     () => ({
-      pages,
-      pagesLoading,
-      pagesError,
-      selectedPage,
-      selectedPageId,
-      setSelectedPageId,
-      platform: activePlatform,
+      clients,
+      clientsLoading,
+      clientsError,
+      reloadClients,
+      selectedClient,
+      selectedClientId: activeClientId,
+      setSelectedClientId,
+      platform,
+      platformLabel: platformOptions.find((o) => o.value === platform)?.label ?? 'All platforms',
       platformOptions,
       setPlatform,
       dateRange,
       setDateRange,
+      currency: insights?.client?.currency ?? selectedClient?.currency ?? 'USD',
       insights,
       loading,
       error,
       reload,
     }),
-    [pages, pagesLoading, pagesError, selectedPage, selectedPageId, activePlatform, platformOptions, dateRange, insights, loading, error, reload],
+    [
+      clients,
+      clientsLoading,
+      clientsError,
+      reloadClients,
+      selectedClient,
+      activeClientId,
+      setSelectedClientId,
+      platform,
+      platformOptions,
+      dateRange,
+      insights,
+      loading,
+      error,
+      reload,
+    ],
   )
 
   return <InsightsContext.Provider value={value}>{children}</InsightsContext.Provider>

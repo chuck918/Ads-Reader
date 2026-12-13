@@ -1,10 +1,85 @@
+@import '@fontsource-variable/inter';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
+/* Colors as RGB triplets so Tailwind's opacity modifiers work (bg-accent/10). */
 @layer base {
+  :root {
+    color-scheme: light;
+    --canvas: 246 246 243;
+    --surface: 255 255 255;
+    --subtle: 241 241 237;
+    --line: 228 227 221;
+    --ink: 28 29 26;
+    --muted: 99 100 94;
+    --faint: 142 143 136;
+    --accent: 31 107 87;
+    --accent-ink: 255 255 255;
+    --accent-soft: 230 240 236;
+    --positive: 35 116 72;
+    --positive-soft: 229 242 233;
+    --negative: 176 59 52;
+    --negative-soft: 250 233 231;
+    --warning: 146 94 12;
+    --warning-soft: 250 240 220;
+    --info: 47 92 156;
+    --info-soft: 232 239 249;
+  }
+
+  [data-theme='dark'] {
+    color-scheme: dark;
+    --canvas: 18 20 18;
+    --surface: 27 29 27;
+    --subtle: 35 38 35;
+    --line: 46 50 46;
+    --ink: 234 234 229;
+    --muted: 163 166 159;
+    --faint: 116 120 113;
+    --accent: 95 179 154;
+    --accent-ink: 14 26 22;
+    --accent-soft: 30 52 45;
+    --positive: 110 192 143;
+    --positive-soft: 28 48 36;
+    --negative: 227 125 116;
+    --negative-soft: 60 32 30;
+    --warning: 217 165 72;
+    --warning-soft: 58 45 22;
+    --info: 133 170 227;
+    --info-soft: 30 41 60;
+  }
+
+  html {
+    @apply bg-canvas text-ink antialiased;
+    font-feature-settings: 'cv11', 'ss01';
+  }
+
   body {
-    @apply font-outfit bg-gray-50;
+    @apply bg-canvas font-sans text-sm;
+  }
+
+  /* Numbers line up in tables and cards. */
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  :focus-visible {
+    @apply outline-none ring-2 ring-accent/50 ring-offset-1 ring-offset-canvas;
+  }
+
+  ::selection {
+    @apply bg-accent/20;
   }
 }
 
+/* ApexCharts draws its own tooltip; match the app's surfaces. */
+.apexcharts-tooltip.apexcharts-theme-light {
+  @apply !border-line !bg-surface !text-ink !shadow-pop;
+}
+.apexcharts-tooltip.apexcharts-theme-light .apexcharts-tooltip-title {
+  @apply !border-line !bg-subtle !font-sans;
+}
+.apexcharts-xaxistooltip {
+  @apply !hidden;
+}

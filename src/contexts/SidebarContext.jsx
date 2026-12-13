@@ -1,35 +1,45 @@
-import { createContext, useContext, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 
-const SidebarContext = createContext()
+const COLLAPSED_KEY = 'sidebar_collapsed'
+const SidebarContext = createContext(null)
 
+// Desktop: the sidebar can be collapsed to icons (remembered).
+// Small screens: it opens as a drawer and closes on navigation.
 export function SidebarProvider({ children }) {
-  const [sidebarClosed, setSidebarClosed] = useState(false)
-  const [isMobile, setIsMobile] = useState(window.innerWidth <= 768)
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem(COLLAPSED_KEY) === '1'
+    } catch {
+      return false
+    }
+  })
+  const [mobileOpen, setMobileOpen] = useState(false)
+  const location = useLocation()
 
-  const toggleSidebar = () => {
-    setSidebarClosed((prev) => !prev)
-  }
+  useEffect(() => setMobileOpen(false), [location.pathname])
 
-  const value = {
-    sidebarClosed,
-    setSidebarClosed,
-    isMobile,
-    setIsMobile,
-    toggleSidebar,
-  }
+  const toggleCollapsed = useCallback(() => {
+    setCollapsed((prev) => {
+      try {
+        localStorage.setItem(COLLAPSED_KEY, prev ? '0' : '1')
+      } catch {
+        // Storage unavailable; the choice lasts for this visit.
+      }
+      return !prev
+    })
+  }, [])
 
-  return (
-    <SidebarContext.Provider value={value}>
-      {children}
-    </SidebarContext.Provider>
+  const value = useMemo(
+    () => ({ collapsed, toggleCollapsed, mobileOpen, setMobileOpen }),
+    [collapsed, toggleCollapsed, mobileOpen],
   )
+  return <SidebarContext.Provider value={value}>{children}</SidebarContext.Provider>
 }
 
 // eslint-disable-next-line react-refresh/only-export-components
 export function useSidebar() {
   const context = useContext(SidebarContext)
-  if (!context) {
-    throw new Error('useSidebar must be used within SidebarProvider')
-  }
+  if (!context) throw new Error('useSidebar must be used within SidebarProvider')
   return context
 }

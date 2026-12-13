@@ -4,67 +4,33 @@ import { errorMessage } from '../utils/format'
 
 const AuthContext = createContext(null)
 
-const SIGN_IN_ENDPOINTS = [
-  { url: '/admin/login', role: 'admin' },
-  { url: '/api/signin', role: 'client' },
-]
-// Responses that mean "not an account here" rather than a server or network failure.
-const REJECTED_CREDENTIALS = [400, 401, 403, 404]
-
-const ROLE_KEY = 'auth_role'
-
-function loadRole() {
-  try {
-    return localStorage.getItem(ROLE_KEY)
-  } catch {
-    return null
-  }
-}
-
-function saveRole(role) {
-  try {
-    if (role) localStorage.setItem(ROLE_KEY, role)
-    else localStorage.removeItem(ROLE_KEY)
-  } catch {
-    // Storage unavailable; the role only lasts for this session.
-  }
-}
-
 export function AuthProvider({ children }) {
-  const [isAuthenticated, setIsAuthenticated] = useState(false)
+  // { id, email, name, role: 'admin' | 'manager' | 'client', client_ids }
+  const [user, setUser] = useState(null)
   const [loading, setLoading] = useState(true)
-  const [role, setRole] = useState(loadRole)
 
   // Check the saved token with the backend once, on startup.
   useEffect(() => {
     let cancelled = false
 
-    const validateToken = async () => {
+    const loadUser = async () => {
       if (!getStoredToken()) {
         setLoading(false)
         return
       }
       try {
-        const { data } = await api.get('/auth/validate-token')
-        if (cancelled) return
-        // The endpoint returns the user's details; use their role if it is included.
-        const serverRole = data?.role ?? data?.user?.role
-        if (typeof serverRole === 'string') {
-          const normalized = serverRole.toLowerCase() === 'admin' ? 'admin' : 'client'
-          saveRole(normalized)
-          setRole(normalized)
-        }
-        setIsAuthenticated(true)
+        const { data } = await api.get('/auth/me')
+        if (!cancelled) setUser(data)
       } catch (error) {
-        // 401 is handled by the API interceptor; also drop the token on 403.
+        // 401 is handled by the API interceptor; also drop the token on 403 (deactivated account).
         if (error.response?.status === 403) setAuthToken(null)
-        if (!cancelled) setIsAuthenticated(false)
+        if (!cancelled) setUser(null)
       } finally {
         if (!cancelled) setLoading(false)
       }
     }
 
-    validateToken()
+    loadUser()
     return () => {
       cancelled = true
     }
@@ -72,53 +38,42 @@ export function AuthProvider({ children }) {
 
   // Sign out whenever the backend rejects the token mid-session.
   useEffect(() => {
-    const handleUnauthorized = () => setIsAuthenticated(false)
+    const handleUnauthorized = () => setUser(null)
     window.addEventListener(UNAUTHORIZED_EVENT, handleUnauthorized)
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, handleUnauthorized)
   }, [])
 
-  // Admins sign in at /admin/login; users created in Settings sign in at /api/signin.
-  // Try the admin endpoint first, then the client one if the credentials were rejected there.
   const login = useCallback(async (email, password) => {
-    let lastError = null
-    for (const { url, role } of SIGN_IN_ENDPOINTS) {
-      try {
-        const { data } = await api.post(url, { email, password })
-        const token = data?.access_token ?? data?.token
-        if (!token) return { success: false, message: 'The server did not return a login token.' }
-        setAuthToken(token)
-        saveRole(role)
-        setRole(role)
-        setIsAuthenticated(true)
-        return { success: true }
-      } catch (error) {
-        lastError = error
-        if (!REJECTED_CREDENTIALS.includes(error.response?.status)) break
-      }
+    try {
+      const { data } = await api.post('/auth/login', { email, password })
+      if (!data?.access_token) return { success: false, message: 'The server did not return a login token.' }
+      setAuthToken(data.access_token)
+      setUser(data.user)
+      return { success: true }
+    } catch (error) {
+      return { success: false, message: errorMessage(error, 'Login failed') }
     }
-    return { success: false, message: errorMessage(lastError, 'Login failed') }
   }, [])
 
   const logout = useCallback(() => {
     setAuthToken(null)
-    saveRole(null)
-    setRole(null)
-    setIsAuthenticated(false)
+    setUser(null)
   }, [])
 
-  const value = useMemo(
-    () => ({
-      isAuthenticated,
+  const value = useMemo(() => {
+    const role = user?.role ?? null
+    return {
+      user,
+      isAuthenticated: Boolean(user),
       loading,
       role,
-      // Unknown role (e.g. signed in before roles were tracked) still shows admin
-      // tools; the backend enforces who may actually use them.
-      isAdmin: role !== 'client',
+      isAdmin: role === 'admin',
+      // Admins and managers: manage clients and review reports.
+      isStaff: role === 'admin' || role === 'manager',
       login,
       logout,
-    }),
-    [isAuthenticated, loading, role, login, logout],
-  )
+    }
+  }, [user, loading, login, logout])
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

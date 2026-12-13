@@ -21,7 +21,7 @@ export default [
       ...js.configs.recommended.rules,
       ...reactHooks.configs.recommended.rules,
       // JSX usage isn't visible to no-unused-vars without the React plugin; capitalised names are components.
-      'no-unused-vars': ['error', { varsIgnorePattern: '^[A-Z_]', args: 'after-used', argsIgnorePattern: '^_' }],
+      'no-unused-vars': ['error', { varsIgnorePattern: '^[A-Z_]', args: 'after-used', argsIgnorePattern: '^[A-Z_]' }],
       'react-refresh/only-export-components': ['warn', { allowConstantExport: true }],
     },
   },

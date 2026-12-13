@@ -1,98 +1,88 @@
 import { describe, expect, it } from 'vitest'
+import { defaultDateRange, fillDays, previousMonthKey, ratio, sumField, topDays, weekdayAverages } from './insights'
 import {
-  aggregateByDate,
-  buildTotals,
-  defaultDateRange,
-  engagementRate,
-  topDays,
-  weekdayAverages,
-  findMetricSeries,
-  findTotals,
-  INSTAGRAM_METRICS,
-} from './insights'
-import { errorMessage, formatDateKey, safeFileName } from './format'
+  describeChange,
+  errorMessage,
+  formatCurrency,
+  formatDateKey,
+  formatMonth,
+  formatRatio,
+  formatRoas,
+  formatTimestamp,
+  safeFileName,
+} from './format'
 import { normalizeOption } from './options'
 
-// Local-time timestamps, so the tests pass in any time zone.
-const at = (y, m, d, h = 7) => new Date(y, m - 1, d, h).toISOString()
-
-const rawData = [
-  {
-    name: 'page_impressions_unique',
-    values: [
-      { value: 100, end_time: at(2026, 1, 2) },
-      { value: 50, end_time: at(2026, 1, 1) },
-    ],
-  },
-  {
-    name: 'page_post_engagements',
-    values: [
-      { value: 10, end_time: at(2026, 1, 1) },
-      { value: '20', end_time: at(2026, 1, 2) },
-    ],
-  },
-  { name: 'page_media_view', values: [{ value: 300, end_time: at(2026, 1, 2) }] },
-  { name: 'some_unknown_metric', values: [{ value: 999, end_time: at(2026, 1, 1) }] },
-  { name: 'page_media_view', values: [{ value: { nested: true }, end_time: 'not a date' }] },
+// The backend's daily rows. 2026-01-01 is a Thursday, 2026-01-02 a Friday.
+const rows = [
+  { date: '2026-01-01', spend: 10, clicks: 4, conversions: 1 },
+  { date: '2026-01-02', spend: 30, clicks: 8, conversions: 3 },
 ]
 
-describe('aggregateByDate', () => {
-  it('merges metrics into one row per day, oldest first', () => {
-    expect(aggregateByDate(rawData)).toEqual([
-      { date: '2026-01-01', reach: 50, engagement: 10, views: 0, spend: 0 },
-      { date: '2026-01-02', reach: 100, engagement: 20, views: 300, spend: 0 },
-    ])
+describe('daily row helpers', () => {
+  it('sums fields and computes ratios safely', () => {
+    expect(sumField(rows, 'spend')).toBe(40)
+    expect(ratio(1, 4, 100)).toBe(25)
+    expect(ratio(5, 0)).toBeNull()
   })
 
-  it('tolerates missing or malformed input', () => {
-    expect(aggregateByDate(null)).toEqual([])
-    expect(aggregateByDate([{ name: 'page_media_view' }])).toEqual([])
-  })
-})
-
-describe('buildTotals', () => {
-  const rows = aggregateByDate(rawData)
-
-  it('prefers backend totals and sums rows for the rest', () => {
-    expect(buildTotals({ page_impressions_unique: 120 }, rows)).toEqual({
-      reach: 120,
-      engagement: 30,
-      views: 300,
-      spend: 0,
-    })
-  })
-})
-
-describe('analytics helpers', () => {
-  const rows = aggregateByDate(rawData)
-
-  it('computes engagement rate safely', () => {
-    expect(engagementRate(25, 100)).toBe(25)
-    expect(engagementRate(5, 0)).toBe(0)
+  it('fills days without data with zeros', () => {
+    const filled = fillDays(rows, '2025-12-31', '2026-01-02', ['spend', 'clicks'])
+    expect(filled.map((r) => r.date)).toEqual(['2025-12-31', '2026-01-01', '2026-01-02'])
+    expect(filled[0]).toEqual({ date: '2025-12-31', spend: 0, clicks: 0 })
+    expect(filled[2]).toBe(rows[1])
   })
 
   it('averages by weekday, Monday first', () => {
-    const result = weekdayAverages(rows)
+    const result = weekdayAverages(rows, ['clicks', 'conversions'])
     expect(result.map((d) => d.day)).toEqual(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'])
-    // 2026-01-01 is a Thursday, 2026-01-02 a Friday.
-    expect(result.find((d) => d.day === 'Thu')).toEqual({ day: 'Thu', reach: 50, engagement: 10 })
-    expect(result.find((d) => d.day === 'Mon')).toEqual({ day: 'Mon', reach: 0, engagement: 0 })
+    expect(result.find((d) => d.day === 'Thu')).toEqual({ day: 'Thu', clicks: 4, conversions: 1 })
+    expect(result.find((d) => d.day === 'Mon')).toEqual({ day: 'Mon', clicks: 0, conversions: 0 })
   })
 
   it('ranks top days without mutating the input', () => {
-    expect(topDays(rows, 'reach', 1)[0].date).toBe('2026-01-02')
+    expect(topDays(rows, 'conversions', 1)[0].date).toBe('2026-01-02')
     expect(rows[0].date).toBe('2026-01-01')
   })
 
-  it('builds a 30-day default range in local dates', () => {
-    expect(defaultDateRange(30, new Date(2026, 2, 15))).toEqual({ since: '2026-02-13', until: '2026-03-15' })
+  it('defaults to the 30 days up to yesterday, in local dates', () => {
+    expect(defaultDateRange(30, new Date(2026, 2, 15))).toEqual({ since: '2026-02-13', until: '2026-03-14' })
+  })
+
+  it('finds last month, across a year boundary too', () => {
+    expect(previousMonthKey(new Date(2026, 11, 13))).toBe('2026-11')
+    expect(previousMonthKey(new Date(2026, 0, 5))).toBe('2025-12')
   })
 })
 
-describe('format and options', () => {
-  it('formats date keys', () => {
+describe('format', () => {
+  it('formats dates, months and timestamps', () => {
     expect(formatDateKey('2026-01-05')).toBe('Jan 5')
     expect(formatDateKey('2026-01-05', true)).toBe('Jan 5, 2026')
+    expect(formatMonth('2026-11-01')).toBe('November 2026')
+    expect(formatTimestamp(null)).toBe('—')
+    expect(formatTimestamp('not a date')).toBe('—')
+  })
+
+  it("formats money in the client's currency, falling back to USD", () => {
+    expect(formatCurrency(1234.5, 'USD')).toBe('$1,234.50')
+    expect(formatCurrency(10, 'EUR')).toBe('€10.00')
+    expect(formatCurrency(10, 'bad')).toBe('$10.00')
+  })
+
+  it('shows a dash for ratios that could not be computed', () => {
+    expect(formatRatio(null, (v) => `${v}`)).toBe('—')
+    expect(formatRoas(2.6345)).toBe('2.63x')
+    expect(formatRoas(null)).toBe('—')
+  })
+
+  it('colors changes by whether they are good news', () => {
+    expect(describeChange('clicks', 12.4)).toEqual({ text: '+12%', tone: 'good' })
+    expect(describeChange('cpa', 12.4)).toEqual({ text: '+12%', tone: 'bad' })
+    expect(describeChange('cpa', -20)).toEqual({ text: '-20%', tone: 'good' })
+    expect(describeChange('spend', 50)).toEqual({ text: '+50%', tone: 'neutral' })
+    expect(describeChange('ctr', 0.2)).toEqual({ text: '0%', tone: 'neutral' })
+    expect(describeChange('ctr', null)).toBeNull()
   })
 
   it('builds safe file names', () => {
@@ -103,36 +93,12 @@ describe('format and options', () => {
 
   it('normalizes every option shape the dropdown accepts', () => {
     expect(normalizeOption('Facebook')).toEqual({ value: 'Facebook', label: 'Facebook', disabled: false })
-    expect(normalizeOption({ id: 7, name: 'Page' })).toEqual({ value: 7, label: 'Page', disabled: false })
-    expect(normalizeOption({ value: 'ig', label: 'Instagram', disabled: true })).toEqual({
-      value: 'ig',
-      label: 'Instagram',
+    expect(normalizeOption({ id: 7, name: 'Client' })).toEqual({ value: 7, label: 'Client', disabled: false })
+    expect(normalizeOption({ value: 'meta', label: 'Meta', disabled: true })).toEqual({
+      value: 'meta',
+      label: 'Meta',
       disabled: true,
     })
-  })
-})
-
-describe('backend payload parsing', () => {
-  const series = [{ name: 'reach', values: [{ value: 5, end_time: at(2026, 1, 3) }] }]
-
-  it('finds the metric list in every shape the backend may use', () => {
-    expect(findMetricSeries({ raw_data: { data: series } })).toBe(series)
-    expect(findMetricSeries({ data: series })).toBe(series)
-    expect(findMetricSeries({ data: { data: series } })).toBe(series)
-    expect(findMetricSeries(series)).toBe(series)
-    expect(findMetricSeries({ data: [{ metric_name: 'x', total_value: 1 }] })).toEqual([])
-    expect(findMetricSeries(null)).toEqual([])
-  })
-
-  it('reads totals only from { metric_name, total_value } items', () => {
-    expect(findTotals({ data: [{ metric_name: 'a', total_value: '7' }, { name: 'b' }] })).toEqual({ a: 7 })
-    expect(findTotals({ data: series })).toEqual({})
-  })
-
-  it('maps Instagram reach and leaves other fields at zero', () => {
-    const rows = aggregateByDate(series, INSTAGRAM_METRICS)
-    expect(rows).toEqual([{ date: '2026-01-03', reach: 5, engagement: 0, views: 0, spend: 0 }])
-    expect(buildTotals({}, rows, INSTAGRAM_METRICS)).toEqual({ reach: 5, engagement: 0, views: 0, spend: 0 })
   })
 })
 

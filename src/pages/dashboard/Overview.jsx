@@ -1,22 +1,45 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import DashboardHeader, { DownloadButton } from '../../components/DashboardHeader'
 import InsightsState from '../../components/InsightsState'
+import { PageBody } from '../../components/TopBar'
+import { Card, DataTable } from '../../components/ui'
 import { useInsights } from '../../contexts/InsightsContext'
-import { formatCurrency, formatDateKey, formatNumber, safeFileName } from '../../utils/format'
-
-const COLUMNS = [
-  { field: 'reach', label: 'Reach', format: formatNumber },
-  { field: 'engagement', label: 'Engagement', format: formatNumber },
-  { field: 'views', label: 'Views', format: formatNumber },
-  { field: 'spend', label: 'Spend', format: formatCurrency },
-]
+import useSort from '../../hooks/useSort'
+import {
+  formatCurrency,
+  formatDateKey,
+  formatDecimal,
+  formatNumber,
+  formatPercent,
+  formatRatio,
+  formatRoas,
+  safeFileName,
+} from '../../utils/format'
 
 export default function Overview() {
-  const { insights, selectedPage, platform, dateRange } = useInsights()
-  // Only the metrics the selected platform reports.
-  const columns = COLUMNS.filter(({ field }) => insights?.available.includes(field) ?? true)
+  const { insights, selectedClient, platformLabel, dateRange, currency } = useInsights()
   const [exporting, setExporting] = useState(false)
   const [exportError, setExportError] = useState(null)
+  const money = (v) => formatCurrency(v, currency)
+
+  const columns = useMemo(
+    () => [
+      { key: 'date', label: 'Date', sortable: true, render: (r) => <span className="whitespace-nowrap text-ink">{formatDateKey(r.date, true)}</span>, export: (r) => r.date },
+      { key: 'spend', label: 'Spend', align: 'right', sortable: true, render: (r) => money(r.spend) },
+      { key: 'impressions', label: 'Impressions', align: 'right', sortable: true, render: (r) => formatNumber(r.impressions) },
+      { key: 'clicks', label: 'Clicks', align: 'right', sortable: true, render: (r) => formatNumber(r.clicks) },
+      { key: 'ctr', label: 'CTR', align: 'right', sortable: true, render: (r) => formatRatio(r.ctr, formatPercent) },
+      { key: 'cpc', label: 'CPC', align: 'right', sortable: true, render: (r) => formatRatio(r.cpc, money) },
+      { key: 'conversions', label: 'Conversions', align: 'right', sortable: true, render: (r) => formatDecimal(r.conversions) },
+      { key: 'cpa', label: 'Cost / conv.', align: 'right', sortable: true, render: (r) => formatRatio(r.cpa, money) },
+      { key: 'conversion_value', label: 'Conv. value', align: 'right', sortable: true, render: (r) => money(r.conversion_value) },
+      { key: 'roas', label: 'ROAS', align: 'right', sortable: true, render: (r) => formatRoas(r.roas) },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [currency],
+  )
+
+  const { sorted, sort, onSort } = useSort(insights?.daily ?? [], { key: 'date', dir: 'desc' })
 
   const handleDownload = async () => {
     if (!insights) return
@@ -24,14 +47,13 @@ export default function Overview() {
     setExportError(null)
     try {
       const XLSX = await import('xlsx')
-      const sheetRows = insights.rows.map((row) => ({
-        Date: row.date,
-        ...Object.fromEntries(columns.map(({ field, label }) => [label, row[field]])),
-      }))
+      const sheetRows = insights.daily.map((row) =>
+        Object.fromEntries(columns.map((c) => [c.label, c.export ? c.export(row) : row[c.key] ?? null])),
+      )
       const worksheet = XLSX.utils.json_to_sheet(sheetRows)
       const workbook = XLSX.utils.book_new()
-      XLSX.utils.book_append_sheet(workbook, worksheet, 'Overview')
-      const fileName = safeFileName('Overview', selectedPage?.name, platform, dateRange.since, dateRange.until)
+      XLSX.utils.book_append_sheet(workbook, worksheet, 'Daily')
+      const fileName = safeFileName('Daily', selectedClient?.name, platformLabel, dateRange.since, dateRange.until)
       XLSX.writeFile(workbook, `${fileName}.xlsx`)
     } catch {
       setExportError('The spreadsheet could not be created. Please try again.')
@@ -40,62 +62,33 @@ export default function Overview() {
     }
   }
 
+  const t = insights?.totals
+  const footer = t && {
+    date: 'Total',
+    spend: money(t.spend),
+    impressions: formatNumber(t.impressions),
+    clicks: formatNumber(t.clicks),
+    ctr: formatRatio(t.ctr, formatPercent),
+    cpc: formatRatio(t.cpc, money),
+    conversions: formatDecimal(t.conversions),
+    cpa: formatRatio(t.cpa, money),
+    conversion_value: money(t.conversion_value),
+    roas: formatRoas(t.roas),
+  }
+
   return (
     <div>
-      <DashboardHeader>
-        {insights && (
-          <DownloadButton onClick={handleDownload} busy={exporting} label="Download Table" title="Download table as Excel" />
-        )}
+      <DashboardHeader title="Daily breakdown">
+        {insights && <DownloadButton onClick={handleDownload} busy={exporting} label="Excel" title="Download as an Excel file" />}
       </DashboardHeader>
-
-      {exportError && <p className="m-5 mb-0 p-3 rounded bg-red-50 text-red-800 text-sm">{exportError}</p>}
-
-      <InsightsState>
-        <div className="p-5">
-          <div className="bg-white rounded-lg shadow-sm overflow-x-auto">
-            <table className="w-full border-collapse">
-              <thead>
-                <tr>
-                  <Th>Date</Th>
-                  {columns.map(({ field, label }) => (
-                    <Th key={field} numeric>{label}</Th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {insights?.rows.map((row) => (
-                  <tr key={row.date} className="even:bg-gray-50">
-                    <td className="p-3 border border-gray-300">{formatDateKey(row.date, true)}</td>
-                    {columns.map(({ field, format }) => (
-                      <td key={field} className="p-3 border border-gray-300 text-right tabular-nums">
-                        {format(row[field])}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-              <tfoot>
-                <tr className="font-semibold bg-gray-100">
-                  <td className="p-3 border border-gray-300">Period total</td>
-                  {columns.map(({ field, format }) => (
-                    <td key={field} className="p-3 border border-gray-300 text-right tabular-nums">
-                      {format(insights?.totals[field] ?? 0)}
-                    </td>
-                  ))}
-                </tr>
-              </tfoot>
-            </table>
-          </div>
-        </div>
-      </InsightsState>
+      <PageBody>
+        {exportError && <p className="mb-4 p-3 rounded-lg bg-negative-soft text-negative text-sm">{exportError}</p>}
+        <InsightsState>
+          <Card padded={false} title="Day by day" description="Days without any ad activity are left out. Click a column to sort.">
+            <DataTable columns={columns} rows={sorted} rowKey={(r) => r.date} sort={sort} onSort={onSort} footer={footer} dense />
+          </Card>
+        </InsightsState>
+      </PageBody>
     </div>
-  )
-}
-
-function Th({ children, numeric }) {
-  return (
-    <th className={`p-3 border border-gray-300 bg-[#273c75] text-white ${numeric ? 'text-right' : 'text-left'}`}>
-      {children}
-    </th>
   )
 }

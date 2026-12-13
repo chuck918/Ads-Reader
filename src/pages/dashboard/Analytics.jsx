@@ -1,146 +1,217 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
+import { Search } from 'lucide-react'
 import DashboardHeader, { DownloadButton } from '../../components/DashboardHeader'
 import InsightsState from '../../components/InsightsState'
-import MetricCard from '../../components/MetricCard'
 import ChartCard from '../../components/ChartCard'
 import ApexChart from '../../components/Chart'
-import { SERIES_COLORS } from '../../utils/chartColors'
+import { PageBody } from '../../components/TopBar'
+import { Card, DataTable, Segmented } from '../../components/ui'
 import { useInsights } from '../../contexts/InsightsContext'
+import { useTheme } from '../../contexts/ThemeContext'
 import usePdfExport from '../../hooks/usePdfExport'
-import { engagementRate, sumField, topDays, weekdayAverages } from '../../utils/insights'
-import { formatDateKey, formatNumber, formatPercent, safeFileName } from '../../utils/format'
+import useSort from '../../hooks/useSort'
+import { platformColor } from '../../utils/chartColors'
+import { ratio, weekdayAverages } from '../../utils/insights'
+import {
+  formatCurrency,
+  formatDateKey,
+  formatDecimal,
+  formatNumber,
+  formatPercent,
+  formatRatio,
+  formatRoas,
+  safeFileName,
+} from '../../utils/format'
 
 export default function Analytics() {
-  const { insights, selectedPage, platform, dateRange } = useInsights()
+  const { insights, selectedClient, platformLabel, dateRange } = useInsights()
   const { ref, exporting, error: exportError, exportPdf } = usePdfExport()
 
   const handleDownload = () =>
-    exportPdf(safeFileName('Analytics', selectedPage?.name, platform, dateRange.since, dateRange.until))
+    exportPdf(safeFileName('Campaigns', selectedClient?.name, platformLabel, dateRange.since, dateRange.until))
 
   return (
     <div>
-      <DashboardHeader>
-        {insights && (
-          <DownloadButton onClick={handleDownload} busy={exporting} title="Download analytics as PDF" />
-        )}
+      <DashboardHeader title="Campaigns & trends">
+        {insights && <DownloadButton onClick={handleDownload} busy={exporting} label="PDF" title="Download this page as a PDF" />}
       </DashboardHeader>
-
-      {exportError && <p className="m-5 mb-0 p-3 rounded bg-red-50 text-red-800 text-sm">{exportError}</p>}
-
-      <InsightsState>
-        <div className="p-2.5 mr-5" ref={ref}>
-          {insights?.available.includes('engagement') ? (
-            <AnalyticsContent insights={insights} />
-          ) : (
-            <p className="m-2.5 p-8 bg-white rounded-2xl shadow-sm text-center text-gray-600">
-              Analytics are built from engagement data, which the backend does not report for this platform yet.
-              Reach for this platform is on the Dashboard and Overview pages.
-            </p>
-          )}
-        </div>
-      </InsightsState>
+      <PageBody>
+        {exportError && <p className="mb-4 p-3 rounded-lg bg-negative-soft text-negative text-sm">{exportError}</p>}
+        <InsightsState>
+          <div ref={ref} className="space-y-4">
+            <AnalyticsContent />
+          </div>
+        </InsightsState>
+      </PageBody>
     </div>
   )
 }
 
-function AnalyticsContent({ insights }) {
-  const { totals, rows } = insights
+// Reads a campaign or platform's sortable value.
+const kpiValue = (row, key) => (key === 'name' ? row.name ?? row.label ?? '' : row.kpis[key])
 
-  const view = useMemo(() => {
-    const days = rows.length
-    const weekdays = weekdayAverages(rows)
-    const [bestDay] = topDays(rows, 'engagement', 1)
-    return {
-      avgReach: days ? sumField(rows, 'reach') / days : 0,
-      avgEngagement: days ? sumField(rows, 'engagement') / days : 0,
-      bestDay,
-      categories: rows.map((row) => formatDateKey(row.date)),
-      rates: rows.map((row) => Number(engagementRate(row.engagement, row.reach).toFixed(2))),
-      weekdays,
-      top: topDays(rows, 'engagement', 5),
-    }
-  }, [rows])
+function AnalyticsContent() {
+  const { insights, currency } = useInsights()
+  const { theme } = useTheme()
+  const { daily, platforms, campaigns, campaign_count: campaignCount, totals } = insights
+  const money = (value) => formatCurrency(value, currency)
+
+  const [query, setQuery] = useState('')
+  const [platformFilter, setPlatformFilter] = useState('all')
+  const [weekdayMetric, setWeekdayMetric] = useState('conversions')
+
+  const filtered = useMemo(
+    () =>
+      campaigns.filter(
+        (c) =>
+          (platformFilter === 'all' || c.platform === platformFilter) &&
+          (!query || (c.name ?? c.campaign_id).toLowerCase().includes(query.toLowerCase())),
+      ),
+    [campaigns, platformFilter, query],
+  )
+  const { sorted, sort, onSort } = useSort(filtered, { key: 'spend', dir: 'desc' }, kpiValue)
+  const platformSort = useSort(platforms, { key: 'spend', dir: 'desc' }, kpiValue)
+
+  const view = useMemo(
+    () => ({
+      categories: daily.map((row) => formatDateKey(row.date)),
+      ctr: daily.map((row) => Number((ratio(row.clicks, row.impressions, 100) ?? 0).toFixed(2))),
+      cpa: daily.map((row) => (row.cpa == null ? null : Number(row.cpa.toFixed(2)))),
+      weekdays: weekdayAverages(daily, ['conversions', 'clicks', 'spend']),
+    }),
+    [daily],
+  )
+
+  const dot = (platform) => (
+    <span className="h-2 w-2 rounded-full shrink-0" style={{ background: platformColor(theme, platform) }} aria-hidden="true" />
+  )
+
+  const campaignColumns = [
+    {
+      key: 'name',
+      label: 'Campaign',
+      sortable: true,
+      render: (c) => (
+        <span className="flex items-center gap-2 min-w-0">
+          {dot(c.platform)}
+          <span className="truncate max-w-[320px] text-ink" title={c.name}>{c.name || c.campaign_id}</span>
+        </span>
+      ),
+    },
+    { key: 'spend', label: 'Spend', align: 'right', sortable: true, render: (c) => money(c.kpis.spend) },
+    { key: 'impressions', label: 'Impr.', align: 'right', sortable: true, render: (c) => formatNumber(c.kpis.impressions) },
+    { key: 'clicks', label: 'Clicks', align: 'right', sortable: true, render: (c) => formatNumber(c.kpis.clicks) },
+    { key: 'ctr', label: 'CTR', align: 'right', sortable: true, render: (c) => formatRatio(c.kpis.ctr, formatPercent) },
+    { key: 'conversions', label: 'Conv.', align: 'right', sortable: true, render: (c) => formatDecimal(c.kpis.conversions) },
+    {
+      key: 'cpa',
+      label: 'Cost / conv.',
+      align: 'right',
+      sortable: true,
+      render: (c) => {
+        const flag = c.kpis.conversions === 0 && c.kpis.spend > 0
+        return <span className={flag ? 'text-negative' : ''}>{flag ? 'No conv.' : formatRatio(c.kpis.cpa, money)}</span>
+      },
+    },
+    { key: 'roas', label: 'ROAS', align: 'right', sortable: true, render: (c) => formatRoas(c.kpis.roas) },
+  ]
+
+  const platformColumns = [
+    { key: 'name', label: 'Platform', sortable: true, render: (p) => <span className="flex items-center gap-2 text-ink">{dot(p.platform)}{p.label}</span> },
+    { key: 'spend', label: 'Spend', align: 'right', sortable: true, render: (p) => money(p.kpis.spend) },
+    { key: 'share', label: 'Share', align: 'right', render: (p) => formatRatio(ratio(p.kpis.spend, totals.spend, 100), formatPercent) },
+    { key: 'clicks', label: 'Clicks', align: 'right', sortable: true, render: (p) => formatNumber(p.kpis.clicks) },
+    { key: 'ctr', label: 'CTR', align: 'right', sortable: true, render: (p) => formatRatio(p.kpis.ctr, formatPercent) },
+    { key: 'conversions', label: 'Conv.', align: 'right', sortable: true, render: (p) => formatDecimal(p.kpis.conversions) },
+    { key: 'cpa', label: 'Cost / conv.', align: 'right', sortable: true, render: (p) => formatRatio(p.kpis.cpa, money) },
+    { key: 'roas', label: 'ROAS', align: 'right', sortable: true, render: (p) => formatRoas(p.kpis.roas) },
+  ]
+
+  const WEEKDAY = {
+    conversions: { label: 'Conversions', format: formatDecimal, digits: 1 },
+    clicks: { label: 'Clicks', format: formatNumber, digits: 0 },
+    spend: { label: 'Spend', format: money, digits: 2 },
+  }
 
   return (
     <>
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 p-2.5">
-        <MetricCard title="Avg. Daily Reach" value={formatNumber(view.avgReach)} icon="globe-outline" />
-        <MetricCard title="Avg. Daily Engagement" value={formatNumber(view.avgEngagement)} icon="megaphone-outline" />
-        <MetricCard
-          title="Engagement Rate"
-          value={formatPercent(engagementRate(totals.engagement, totals.reach))}
-          icon="pulse-outline"
+      {platforms.length > 1 && (
+        <Card padded={false} title="Platforms compared">
+          <DataTable columns={platformColumns} rows={platformSort.sorted} rowKey={(p) => p.platform} sort={platformSort.sort} onSort={platformSort.onSort} />
+        </Card>
+      )}
+
+      <Card
+        padded={false}
+        title="Campaigns"
+        description={campaignCount > campaigns.length ? `The ${campaigns.length} biggest of ${campaignCount} campaigns by spend` : `${campaignCount} campaigns`}
+        actions={
+          <>
+            {platforms.length > 1 && (
+              <Segmented
+                label="Platform"
+                value={platformFilter}
+                onChange={setPlatformFilter}
+                options={[{ value: 'all', label: 'All' }, ...platforms.map((p) => ({ value: p.platform, label: p.label.replace(/ \(.*\)$/, '') }))]}
+              />
+            )}
+            <div className="relative">
+              <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-faint" aria-hidden="true" />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search campaigns"
+                aria-label="Search campaigns"
+                className="h-8 w-48 pl-8 pr-2.5 rounded-lg border border-line bg-surface text-[13px] text-ink placeholder:text-faint focus:outline-none focus:border-accent"
+              />
+            </div>
+          </>
+        }
+      >
+        <DataTable
+          columns={campaignColumns}
+          rows={sorted}
+          rowKey={(c) => `${c.platform}-${c.campaign_id}`}
+          sort={sort}
+          onSort={onSort}
+          empty="No campaigns match."
         />
-        <MetricCard
-          title="Best Day"
-          value={view.bestDay ? formatDateKey(view.bestDay.date) : '—'}
-          icon="trophy-outline"
-        />
+      </Card>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <ChartCard title="Cost per conversion" subtitle="Per day. Gaps are days without conversions.">
+          <ApexChart type="line" categories={view.categories} series={[{ name: 'Cost per conversion', data: view.cpa }]} valueFormatter={money} />
+        </ChartCard>
+        <ChartCard title="Click-through rate" subtitle="Clicks as a share of impressions, per day">
+          <ApexChart type="line" categories={view.categories} series={[{ name: 'CTR', data: view.ctr }]} valueFormatter={formatPercent} />
+        </ChartCard>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5 p-2.5">
-        <ChartCard title="Engagement Rate Over Time" subtitle="Engagement as a share of reach, per day">
-          <ApexChart
-            type="line"
-            categories={view.categories}
-            series={[{ name: 'Engagement rate', data: view.rates, color: SERIES_COLORS.engagement }]}
-            valueFormatter={formatPercent}
+      <ChartCard
+        title="By day of the week"
+        subtitle="Average per day: useful for scheduling ads and budgets"
+        action={
+          <Segmented
+            label="Metric"
+            value={weekdayMetric}
+            onChange={setWeekdayMetric}
+            options={Object.entries(WEEKDAY).map(([value, m]) => ({ value, label: m.label }))}
           />
-        </ChartCard>
-        <ChartCard title="Average by Weekday" subtitle="Mean daily reach and engagement">
-          <ApexChart
-            type="bar"
-            categories={view.weekdays.map((d) => d.day)}
-            series={[
-              { name: 'Reach', data: view.weekdays.map((d) => Math.round(d.reach)), color: SERIES_COLORS.reach },
-              {
-                name: 'Engagement',
-                data: view.weekdays.map((d) => Math.round(d.engagement)),
-                color: SERIES_COLORS.engagement,
-              },
-            ]}
-          />
-        </ChartCard>
-        <ChartCard title="Reach, Engagement and Views" subtitle="Per day" className="lg:col-span-2">
-          <ApexChart
-            type="line"
-            categories={view.categories}
-            series={['reach', 'engagement', 'views'].map((field) => ({
-              name: field[0].toUpperCase() + field.slice(1),
-              data: rows.map((row) => row[field]),
-              color: SERIES_COLORS[field],
-            }))}
-          />
-        </ChartCard>
-      </div>
-
-      <section className="bg-white rounded-2xl shadow-sm m-2.5 p-5">
-        <h2 className="text-xl font-semibold mb-4">Top Days by Engagement</h2>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left text-gray-500 border-b">
-                <th className="py-2 pr-4 font-medium">Date</th>
-                <th className="py-2 pr-4 font-medium text-right">Engagement</th>
-                <th className="py-2 pr-4 font-medium text-right">Reach</th>
-                <th className="py-2 font-medium text-right">Engagement rate</th>
-              </tr>
-            </thead>
-            <tbody>
-              {view.top.map((row) => (
-                <tr key={row.date} className="border-b last:border-0">
-                  <td className="py-2 pr-4">{formatDateKey(row.date, true)}</td>
-                  <td className="py-2 pr-4 text-right tabular-nums">{formatNumber(row.engagement)}</td>
-                  <td className="py-2 pr-4 text-right tabular-nums">{formatNumber(row.reach)}</td>
-                  <td className="py-2 text-right tabular-nums">
-                    {formatPercent(engagementRate(row.engagement, row.reach))}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
+        }
+        height="h-64"
+      >
+        <ApexChart
+          type="bar"
+          categories={view.weekdays.map((d) => d.day)}
+          series={[
+            {
+              name: WEEKDAY[weekdayMetric].label,
+              data: view.weekdays.map((d) => Number(d[weekdayMetric].toFixed(WEEKDAY[weekdayMetric].digits))),
+            },
+          ]}
+          valueFormatter={WEEKDAY[weekdayMetric].format}
+        />
+      </ChartCard>
     </>
   )
 }

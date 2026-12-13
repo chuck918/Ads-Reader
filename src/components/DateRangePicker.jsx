@@ -1,247 +1,101 @@
-import { useState, useEffect, useRef } from 'react'
-import { createPortal } from 'react-dom'
-import { parseDateKey } from '../utils/insights'
+import { useEffect, useRef, useState } from 'react'
+import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react'
+import { DATE_PRESETS, parseDateKey, presetRange, toDateKey } from '../utils/insights'
+import { formatDateKey } from '../utils/format'
 
-// value: { since, until } as 'YYYY-MM-DD', shown as the current selection.
+const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su']
+
+// value: { since, until } as 'YYYY-MM-DD'. Quick ranges on the left, two months on the right.
 export default function DateRangePicker({ value, onDateRangeChange }) {
   const [isOpen, setIsOpen] = useState(false)
-  const [startDate, setStartDate] = useState(() => (value?.since ? parseDateKey(value.since) : null))
-  const [endDate, setEndDate] = useState(() => (value?.until ? parseDateKey(value.until) : null))
-  // Left calendar shows the month before the range ends, since the data is historical.
-  const [leftDate, setLeftDate] = useState(() => {
-    const end = value?.until ? parseDateKey(value.until) : new Date()
-    return new Date(end.getFullYear(), end.getMonth() - 1, 1)
-  })
-  const [rightDate, setRightDate] = useState(() => new Date(leftDate.getFullYear(), leftDate.getMonth() + 1, 1))
+  const [draft, setDraft] = useState({ since: value?.since ?? null, until: value?.until ?? null })
+  const [hovered, setHovered] = useState(null)
+  // The left calendar shows the month before the range ends, since the data is historical.
+  const [month, setMonth] = useState(() => startOfMonthBefore(value?.until))
+  const ref = useRef(null)
 
-  // While closed, always show the applied range: this follows changes made on other
-  // pages and discards a selection that was closed without pressing Apply.
+  // Opening starts from the applied range; closing without Apply discards changes.
   useEffect(() => {
-    if (isOpen || !value?.since || !value?.until) return
-    setStartDate(parseDateKey(value.since))
-    setEndDate(parseDateKey(value.until))
-  }, [isOpen, value?.since, value?.until])
-  const pickerRef = useRef(null)
-  const [popupPos, setPopupPos] = useState(null)
-  const popupRef = useRef(null)
-
-  useEffect(() => {
-    const handleClickOutside = (event) => {
-      // If click is inside the input wrapper, ignore
-      if (pickerRef.current && pickerRef.current.contains(event.target)) return
-      // If click is inside the popup (portal), ignore
-      if (popupRef.current && popupRef.current.contains(event.target)) return
-      // Otherwise close
-      setIsOpen(false)
+    if (!isOpen) return undefined
+    setDraft({ since: value?.since ?? null, until: value?.until ?? null })
+    setMonth(startOfMonthBefore(value?.until))
+    const close = (event) => {
+      if (event.type === 'keydown' ? event.key === 'Escape' : !ref.current?.contains(event.target)) setIsOpen(false)
     }
-
-    if (isOpen) {
-      document.addEventListener('click', handleClickOutside)
-    }
-
+    document.addEventListener('mousedown', close)
+    document.addEventListener('keydown', close)
     return () => {
-      document.removeEventListener('click', handleClickOutside)
+      document.removeEventListener('mousedown', close)
+      document.removeEventListener('keydown', close)
     }
-  }, [isOpen])
+  }, [isOpen, value?.since, value?.until])
 
-  useEffect(() => {
-    if (!isOpen) {
-      setPopupPos(null)
-      return
-    }
-
-    const el = pickerRef.current
-    if (!el) return
-
-    const rect = el.getBoundingClientRect()
-    const estimatedHeight = 360 
-    const margin = 8
-    let top = rect.bottom + margin
-
-    if (window.innerHeight - rect.bottom < estimatedHeight + margin) {
-      top = rect.top - estimatedHeight - margin
-    }
-
-    
-    const preferredWidth = Math.max(rect.width, 460)
-    let left = rect.left - 20
-    
-    if (left + preferredWidth > window.innerWidth - margin) {
-      left = window.innerWidth - preferredWidth - margin
-    }
-    if (left < margin) left = margin
-
-    setPopupPos({ left, top, width: preferredWidth })
-  }, [isOpen])
-
-  const formatDate = (date) => {
-    const y = date.getFullYear()
-    const m = String(date.getMonth() + 1).padStart(2, '0')
-    const d = String(date.getDate()).padStart(2, '0')
-    return `${y}-${m}-${d}`
-  }
-
-  const formatForDisplay = (date) => {
-    return date.toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-    })
-  }
-
-  const handleDateClick = (date) => {
-    if (!startDate || (startDate && endDate)) {
-      setStartDate(date)
-      setEndDate(null)
-    } else if (date < startDate) {
-      setStartDate(date)
-    } else if (date > startDate) {
-      setEndDate(date)
-    } else if (startDate && date.getTime() === startDate.getTime()) {
-      setStartDate(null)
-      setEndDate(null)
-    }
-  }
-
-  const handleApply = () => {
-    if (startDate && endDate && onDateRangeChange) {
-      const start = startDate <= endDate ? startDate : endDate
-      const end = startDate <= endDate ? endDate : startDate
-      onDateRangeChange({ since: formatDate(start), until: formatDate(end) })
-    }
+  const apply = (range) => {
+    onDateRangeChange?.(range)
     setIsOpen(false)
   }
 
-  const handleCancel = () => {
-    setStartDate(null)
-    setEndDate(null)
-  }
-  
-  
-  const navigateMonth = (direction) => {
-    const newLeftDate = new Date(leftDate.getFullYear(), leftDate.getMonth() + direction)
-    setLeftDate(newLeftDate)
-    setRightDate(new Date(newLeftDate.getFullYear(), newLeftDate.getMonth() + 1))
+  const pick = (key) => {
+    if (!draft.since || draft.until) setDraft({ since: key, until: null })
+    else if (key < draft.since) setDraft({ since: key, until: draft.since })
+    else setDraft({ since: draft.since, until: key })
   }
 
-  
-  const renderCalendar = (year, month, calendarIndex) => {
-    const start = new Date(year, month, 1)
-    start.setDate(start.getDate() - start.getDay())
+  const activePreset = DATE_PRESETS.find((p) => {
+    const r = presetRange(p.id)
+    return r.since === value?.since && r.until === value?.until
+  })
+  const label = value?.since
+    ? activePreset?.label ?? `${formatDateKey(value.since, !sameYear(value))} – ${formatDateKey(value.until, true)}`
+    : 'Choose dates'
 
-    const dates = []
-    for (let i = 0; i < 42; i++) {
-      const date = new Date(start)
-      date.setDate(start.getDate() + i)
-      dates.push(date)
-    }
+  const today = toDateKey(new Date())
+  const second = new Date(month.getFullYear(), month.getMonth() + 1, 1)
+  // While choosing the end date, preview the range under the pointer.
+  const rangeEnd = draft.until ?? (draft.since && hovered && hovered > draft.since ? hovered : null)
 
-    const monthLabel = new Date(year, month).toLocaleDateString('en-US', {
-      month: 'long',
-      year: 'numeric',
-    })
-
-    const today = new Date()
-    const todayStr = formatDate(today)
-    
-    const isLeftCalendar = calendarIndex === 0
-    const isRightCalendar = calendarIndex === 1
-
+  const renderMonth = (first) => {
+    const offset = (first.getDay() + 6) % 7 // Monday first
+    const days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate()
+    const cells = [...Array(offset).fill(null), ...Array.from({ length: days }, (_, i) => new Date(first.getFullYear(), first.getMonth(), i + 1))]
     return (
-      <div className="p-4 w-1/2">
-        <div className="grid grid-cols-[1fr_auto_1fr] items-center mb-2">
-          
-          {isLeftCalendar && (
-            <button
-              onClick={() => navigateMonth(-1)}
-              className="w-8 h-8 bg-transparent border-none cursor-pointer text-slate-500"
-            >
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                height="24px"
-                viewBox="0 -960 960 960"
-                width="24px"
-                fill="currentColor"
-              >
-                <path d="M560-240 320-480l240-240 56 56-184 184 184 184-56 56Z" />
-              </svg>
-            </button>
-          )}
-          <strong className={`font-semibold uppercase text-center ${!isLeftCalendar ? 'col-start-1 col-span-2' : 'col-start-2'}`}>{monthLabel}</strong>
-
-          {isRightCalendar && (
-            <button
-              onClick={() => navigateMonth(1)}
-              className="w-8 h-8 bg-transparent border-none cursor-pointer text-slate-500 justify-self-end"
-            >
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                height="24px"
-                viewBox="0 -960 960 960"
-                width="24px"
-                fill="currentColor"
-              >
-                <path d="M504-480 320-664l56-56 240 240-240 240-56-56 184-184Z" />
-              </svg>
-            </button>
-          )}
-        </div>
-
-        <div className="grid grid-cols-7 gap-0 mt-2 w-full mb-2 font-semibold text-xs">
-          {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day) => (
-            <span key={day} className="text-center text-xs">
-              {day}
-            </span>
+      <div className="w-[232px]">
+        <p className="text-center text-[13px] font-medium text-ink mb-2">
+          {first.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
+        </p>
+        <div className="grid grid-cols-7 text-center text-[11px] text-faint mb-1">
+          {WEEKDAYS.map((d) => (
+            <span key={d} className="h-7 leading-7">{d}</span>
           ))}
         </div>
-
-        <div className="grid grid-cols-7 gap-0 w-full">
-          {dates.map((date, idx) => {
-            const isDisabled = date.getMonth() !== month
-            const dateStr = formatDate(date)
-            const isToday = dateStr === todayStr
-            const isStart = startDate && formatDate(startDate) === dateStr
-            const isEnd = endDate && formatDate(endDate) === dateStr
-            
-            
-            const startMidnight = startDate ? new Date(startDate).setHours(0, 0, 0, 0) : null
-            const endMidnight = endDate ? new Date(endDate).setHours(0, 0, 0, 0) : null
-            const dateMidnight = date.getTime()
-            
-           
-            const isInRange =
-              startDate &&
-              endDate &&
-              ((dateMidnight > startMidnight && dateMidnight < endMidnight) || 
-               (dateMidnight < startMidnight && dateMidnight > endMidnight))
-
-            let className =
-              'aspect-square flex items-center justify-center cursor-pointer rounded transition-colors text-slate-700 hover:bg-primary/70 hover:text-white text-sm'
-            
-            if (isDisabled) {
-              className += ' text-slate-300 pointer-events-none'
-            } else if (isStart || isEnd) {
-              // Apply base selection color
-              className = 'aspect-square flex items-center justify-center cursor-pointer rounded transition-colors text-white bg-primary text-sm'
-            } else if (isInRange) {
-              // Apply range color
-              className += ' bg-primary/20 text-primary rounded-none'
-            } else if (isToday) {
-              // Apply today color only if not selected
-              className += ' font-bold'
-            }
-
-
+        <div className="grid grid-cols-7 gap-y-0.5">
+          {cells.map((date, i) => {
+            if (!date) return <span key={`e${i}`} />
+            const key = toDateKey(date)
+            const isEdge = key === draft.since || key === rangeEnd
+            const inRange = draft.since && rangeEnd && key > draft.since && key < rangeEnd
+            const future = key > today
             return (
-              <span
-                key={idx}
-                className={className}
-                onClick={() => !isDisabled && handleDateClick(date)}
-                title={formatForDisplay(date)}
-                style={isStart ? { borderTopLeftRadius: '9999px', borderBottomLeftRadius: '9999px' } : isEnd ? { borderTopRightRadius: '9999px', borderBottomRightRadius: '9999px' } : {}}
+              <button
+                key={key}
+                type="button"
+                disabled={future}
+                onClick={() => pick(key)}
+                onMouseEnter={() => setHovered(key)}
+                aria-pressed={isEdge}
+                aria-label={formatDateKey(key, true)}
+                className={`h-8 text-[13px] tabular-nums transition-colors ${
+                  isEdge
+                    ? 'bg-accent text-accent-ink rounded-md font-medium'
+                    : inRange
+                      ? 'bg-accent-soft text-ink'
+                      : future
+                        ? 'text-faint/60 cursor-not-allowed'
+                        : 'text-ink rounded-md hover:bg-subtle'
+                } ${key === today && !isEdge ? 'font-semibold underline decoration-accent decoration-2 underline-offset-4' : ''}`}
               >
                 {date.getDate()}
-              </span>
+              </button>
             )
           })}
         </div>
@@ -249,59 +103,86 @@ export default function DateRangePicker({ value, onDateRangeChange }) {
     )
   }
 
-  const displayValue = startDate
-    ? endDate
-      ? `${formatForDisplay(startDate)} - ${formatForDisplay(endDate)}`
-      : formatForDisplay(startDate)
-    : 'Select Date Range' 
   return (
-    <div
-      className={`relative rounded z-[1] border-2 border-white shadow-md ${
-        isOpen ? 'max-w-none' : 'max-w-[240px]'
-      }`}
-      ref={pickerRef}
-    >
-      <input
-        type="text"
-        placeholder="Select Date"
-        readOnly
-        value={displayValue}
-        onClick={() => setIsOpen(!isOpen)}
-        className="w-full rounded border-none outline-none py-2 pr-8 pl-4 text-sm cursor-pointer"
-      />
-      {isOpen && popupPos
-        ? createPortal(
-            <div ref={popupRef}
-                  style={{ position: 'fixed', left: popupPos.left, top: popupPos.top, width: popupPos.width, zIndex: 9999 }}
+    <div className="relative" ref={ref}>
+      <button
+        type="button"
+        onClick={() => setIsOpen((v) => !v)}
+        aria-expanded={isOpen}
+        aria-haspopup="dialog"
+        className="h-9 inline-flex items-center gap-2 px-3 rounded-lg border border-line bg-surface text-sm text-ink shadow-sm whitespace-nowrap hover:bg-subtle"
+      >
+        <CalendarDays size={15} className="text-muted" aria-hidden="true" />
+        {label}
+      </button>
+
+      {isOpen && (
+        <div role="dialog" aria-label="Choose a date range" className="absolute right-0 top-full mt-1.5 z-50 rounded-xl bg-surface shadow-pop flex flex-col sm:flex-row max-w-[calc(100vw-2rem)]">
+          <div className="sm:w-40 p-2 border-b sm:border-b-0 sm:border-r border-line flex sm:flex-col gap-0.5 overflow-x-auto">
+            {DATE_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => apply(presetRange(preset.id))}
+                className={`text-left h-8 px-2.5 rounded-md text-[13px] whitespace-nowrap ${
+                  activePreset?.id === preset.id ? 'bg-accent-soft text-accent font-medium' : 'text-ink hover:bg-subtle'
+                }`}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="p-4">
+            <div className="flex items-start gap-6 relative" onMouseLeave={() => setHovered(null)}>
+              <button
+                type="button"
+                onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1))}
+                className="absolute left-0 -top-1 h-7 w-7 rounded-md flex items-center justify-center text-muted hover:bg-subtle"
+                aria-label="Previous month"
+              >
+                <ChevronLeft size={16} />
+              </button>
+              {renderMonth(month)}
+              <div className="hidden md:block">{renderMonth(second)}</div>
+              <button
+                type="button"
+                onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1))}
+                className="absolute right-0 -top-1 h-7 w-7 rounded-md flex items-center justify-center text-muted hover:bg-subtle"
+                aria-label="Next month"
+              >
+                <ChevronRight size={16} />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 mt-4 pt-3 border-t border-line">
+              <span className="text-[13px] text-muted tabular-nums">
+                {draft.since ? `${formatDateKey(draft.since, true)} – ${draft.until ? formatDateKey(draft.until, true) : '…'}` : 'Pick a start date'}
+              </span>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => setIsOpen(false)} className="h-8 px-3 rounded-lg text-[13px] text-muted hover:bg-subtle">
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={!draft.since || !draft.until}
+                  onClick={() => apply(draft)}
+                  className="h-8 px-3 rounded-lg text-[13px] font-medium bg-accent text-accent-ink hover:bg-accent/90 disabled:opacity-40"
                 >
-             
-              <div className="flex overflow-hidden p-2 rounded-t shadow-xl bg-white user-select-none text-center text-sm">
-                {renderCalendar(leftDate.getFullYear(), leftDate.getMonth(), 0)}
-                {renderCalendar(rightDate.getFullYear(), rightDate.getMonth(), 1)}
+                  Apply
+                </button>
               </div>
-              <div className="flex justify-between items-center bg-gray-50 p-3 rounded-b-lg shadow-xl">
-                  <span className="text-sm font-medium">
-                    {startDate && endDate
-                      ? `${formatForDisplay(startDate)} - ${formatForDisplay(endDate)}`
-                      : 'No date selected'}
-                  </span>
-                  <div className="flex gap-2">
-                    <button onClick={handleCancel} className="bg-gray-200 text-gray-700 py-1 px-3 rounded text-sm hover:bg-gray-300 transition-colors">
-                      Clear
-                    </button>
-                    <button 
-                      onClick={handleApply} 
-                      className={`py-1 px-3 rounded text-sm transition-colors ${startDate && endDate ? 'bg-primary text-white hover:bg-primary/90' : 'bg-gray-300 text-gray-500 cursor-not-allowed'}`}
-                      disabled={!startDate || !endDate}
-                      >
-                      Apply
-                    </button>
-                  </div>
-                </div>
-            </div>,
-            document.body,
-          )
-        : null}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
+
+function startOfMonthBefore(key) {
+  const end = key ? parseDateKey(key) : new Date()
+  return new Date(end.getFullYear(), end.getMonth() - 1, 1)
+}
+
+const sameYear = (range) => range.since.slice(0, 4) === range.until.slice(0, 4)

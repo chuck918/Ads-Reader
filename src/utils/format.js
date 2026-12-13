@@ -1,11 +1,42 @@
 import { parseDateKey } from './insights'
 
 const numberFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
-const currencyFormat = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
+const decimalFormat = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 })
+const currencyFormats = new Map()
+
+function currencyFormat(currency) {
+  const code = /^[A-Z]{3}$/.test(currency ?? '') ? currency : 'USD'
+  if (!currencyFormats.has(code)) {
+    currencyFormats.set(code, new Intl.NumberFormat('en-US', { style: 'currency', currency: code }))
+  }
+  return currencyFormats.get(code)
+}
+
+const isNumber = (value) => typeof value === 'number' && Number.isFinite(value)
 
 export const formatNumber = (value) => numberFormat.format(value ?? 0)
-export const formatCurrency = (value) => currencyFormat.format(value ?? 0)
+// Conversions can be fractional (e.g. Google Ads attribution).
+export const formatDecimal = (value) => decimalFormat.format(value ?? 0)
+export const formatCurrency = (value, currency = 'USD') => currencyFormat(currency).format(value ?? 0)
 export const formatPercent = (value) => `${(value ?? 0).toFixed(1)}%`
+
+// Ratios are null when they can't be computed (e.g. cost per conversion with no conversions).
+export const formatRatio = (value, format) => (isNumber(value) ? format(value) : '—')
+export const formatRoas = (value) => formatRatio(value, (v) => `${v.toFixed(2)}x`)
+
+// Metrics where a decrease is good news.
+const LOWER_IS_BETTER = new Set(['cpc', 'cpm', 'cpa'])
+
+// { text: '+12%', tone: 'good' | 'bad' | 'neutral' }, or null when there is nothing to compare.
+export function describeChange(key, change) {
+  if (!isNumber(change)) return null
+  const rounded = Math.round(change)
+  if (rounded === 0) return { text: '0%', tone: 'neutral' }
+  // Spend going up or down is neither good nor bad on its own.
+  const neutral = key === 'spend' || key === 'impressions'
+  const good = LOWER_IS_BETTER.has(key) ? rounded < 0 : rounded > 0
+  return { text: `${rounded > 0 ? '+' : ''}${rounded}%`, tone: neutral ? 'neutral' : good ? 'good' : 'bad' }
+}
 
 // 'YYYY-MM-DD' -> 'Jan 5' (or 'Jan 5, 2026' with withYear)
 export function formatDateKey(key, withYear = false) {
@@ -14,6 +45,21 @@ export function formatDateKey(key, withYear = false) {
     day: 'numeric',
     ...(withYear && { year: 'numeric' }),
   })
+}
+
+// 'YYYY-MM' or 'YYYY-MM-DD' -> 'November 2026'
+export function formatMonth(key) {
+  const [y, m] = String(key).split('-').map(Number)
+  return new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
+}
+
+// ISO timestamp -> 'Dec 13, 2026, 4:48 PM'
+export function formatTimestamp(value) {
+  if (!value) return '—'
+  // The backend stores UTC without an offset; read it as UTC.
+  const date = new Date(/[zZ]|[+-]\d\d:\d\d$/.test(value) ? value : `${value}Z`)
+  if (Number.isNaN(date.getTime())) return '—'
+  return date.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })
 }
 
 // Joins parts into a file name that is safe on every OS.

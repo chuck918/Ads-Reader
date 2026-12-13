@@ -1,51 +1,76 @@
-import LoadingIndicator from './LoadingIndicator'
+import { useNavigate } from 'react-router-dom'
+import { Building2, CalendarX2, CircleAlert, Plug, RefreshCw } from 'lucide-react'
+import { Button, Card, EmptyState, Skeleton } from './ui'
 import { useInsights } from '../contexts/InsightsContext'
+import { useAuth } from '../contexts/AuthContext'
 
-// Shows loading, error and "pick a page" states for the insights pages.
+// Shows loading, error and "pick a client" states for the dashboard pages.
 // Renders children only when there is data to show.
 export default function InsightsState({ children }) {
-  const { pagesError, pagesLoading, pages, selectedPageId, insights, loading, error, reload } = useInsights()
+  const { clientsError, clientsLoading, clients, selectedClientId, insights, loading, error, reload } = useInsights()
+  const { isStaff } = useAuth()
+  const navigate = useNavigate()
+  // Only staff can add clients and accounts, so only they get the button.
+  const manage = (label) => (isStaff ? <Button onClick={() => navigate('/clients')}>{label}</Button> : null)
 
-  if (pagesError) return <Message title="Couldn't load your pages" body={pagesError} />
-  if (!selectedPageId) {
-    if (pagesLoading) return <Centered><LoadingIndicator message="Loading your pages..." /></Centered>
-    if (pages.length === 0) {
-      return <Message title="No pages yet" body="No Facebook pages are connected to this account." />
+  const message = (icon, title, body, action) => (
+    <Card padded={false}>
+      <EmptyState icon={icon} title={title} action={action}>{body}</EmptyState>
+    </Card>
+  )
+
+  if (clientsError) return message(CircleAlert, "Couldn't load your clients", clientsError)
+  if (!selectedClientId) {
+    if (clientsLoading) return <LoadingSkeleton />
+    if (clients.length === 0) {
+      return isStaff
+        ? message(Building2, 'No clients yet', 'Add a client and link their ad accounts to see their results here.', manage('Add a client'))
+        : message(Building2, 'Nothing to show yet', "Your account isn't linked to a client yet. Ask your account manager.")
     }
-    return <Message title="Choose a page" body="Pick a page from the Page Selector above to see its insights." />
+    return message(Building2, 'Choose a client', 'Pick a client from the menu above to see their ad results.')
   }
-  if (loading) return <Centered><LoadingIndicator message="Fetching insights..." /></Centered>
+  if (loading && !insights) return <LoadingSkeleton />
   if (error) {
-    return (
-      <Message title="Couldn't load insights" body={error}>
-        <button
-          type="button"
-          onClick={reload}
-          className="mt-4 bg-gray-900 text-white text-sm font-medium py-2 px-4 rounded-lg hover:bg-gray-800"
-        >
-          Try again
-        </button>
-      </Message>
+    return message(
+      CircleAlert,
+      "Couldn't load the numbers",
+      error,
+      <Button variant="secondary" icon={RefreshCw} onClick={reload}>Try again</Button>,
     )
   }
-  if (!insights || insights.rows.length === 0) {
-    return <Message title="No data for this period" body="Try a different date range." />
+  if (!insights) return null
+  if (insights.connected_platforms.length === 0) {
+    return isStaff
+      ? message(Plug, 'No ad accounts linked', "Link this client's ad accounts, then sync them to pull in their results.", manage('Link ad accounts'))
+      : message(Plug, 'Nothing to show yet', 'No ad accounts are connected for this client yet.')
   }
-  return children
+  if (insights.daily.length === 0) {
+    return message(
+      CalendarX2,
+      'No results in these dates',
+      "No ads ran in this period, or they haven't been synced yet. Try a different date range.",
+    )
+  }
+  // Keep showing the previous numbers, dimmed, while new ones load.
+  return <div className={`transition-opacity ${loading ? 'opacity-60' : ''}`}>{children}</div>
 }
 
-function Centered({ children }) {
-  return <div className="h-[60vh] flex items-center justify-center">{children}</div>
-}
-
-function Message({ title, body, children }) {
+function LoadingSkeleton() {
   return (
-    <Centered>
-      <div className="bg-white rounded-2xl shadow-sm p-8 max-w-md text-center">
-        <h2 className="text-lg font-semibold text-gray-800">{title}</h2>
-        <p className="mt-2 text-sm text-gray-600">{body}</p>
-        {children}
+    <div className="space-y-4" aria-label="Loading">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        {Array.from({ length: 4 }, (_, i) => (
+          <div key={i} className="bg-surface rounded-xl shadow-card p-4 space-y-3">
+            <Skeleton className="h-3.5 w-24" />
+            <Skeleton className="h-7 w-32" />
+            <Skeleton className="h-8 w-full" />
+          </div>
+        ))}
       </div>
-    </Centered>
+      <div className="bg-surface rounded-xl shadow-card p-5 space-y-3">
+        <Skeleton className="h-4 w-40" />
+        <Skeleton className="h-64 w-full" />
+      </div>
+    </div>
   )
 }
